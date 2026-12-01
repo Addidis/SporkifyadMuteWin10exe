@@ -6,10 +6,8 @@ import sys
 import comtypes
 from pycaw.pycaw import AudioUtilities
 
-# Set to True to create a diagnostic log on your Desktop, False to keep it clean
-LOGGING = False
-
-# How often to check Spotify's title in seconds (0.05 = 50ms)
+# Turned ON temporarily to diagnose why the ad didn't mute
+LOGGING = True
 POLL_INTERVAL = 0.05
 
 comtypes.CoInitialize()
@@ -21,49 +19,39 @@ GetWindowTextLength = ctypes.windll.user32.GetWindowTextLengthW
 IsWindowVisible = ctypes.windll.user32.IsWindowVisible
 GetWindowThreadProcessId = ctypes.windll.user32.GetWindowThreadProcessId
 
-# Fast, zero-overhead Windows API to list all running Spotify.exe PIDs
-TH32CS_SNAPPROCESS = 0x00000002
+OpenProcess = ctypes.windll.kernel32.OpenProcess
+CloseHandle = ctypes.windll.kernel32.CloseHandle
+QueryFullProcessImageNameW = ctypes.windll.kernel32.QueryFullProcessImageNameW
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
-class PROCESSENTRY32(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", ctypes.wintypes.DWORD),
-        ("cntUsage", ctypes.wintypes.DWORD),
-        ("th32ProcessID", ctypes.wintypes.DWORD),
-        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-        ("th32ModuleID", ctypes.wintypes.DWORD),
-        ("cntThreads", ctypes.wintypes.DWORD),
-        ("th32ParentProcessID", ctypes.wintypes.DWORD),
-        ("pcPriClassBase", ctypes.c_long),
-        ("dwFlags", ctypes.wintypes.DWORD),
-        ("szExeFile", ctypes.c_char * 260),
-    ]
+def write_log(message):
+    if LOGGING:
+        log_path = os.path.join(os.path.expanduser("~"), "Desktop", "spotify_muter_log.txt")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%H:%M:%S')}] {message}\n")
 
-def get_all_spotify_pids():
-    pids = set()
-    hSnapshot = ctypes.windll.kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-    if hSnapshot == -1:
-        return pids
-    pe32 = PROCESSENTRY32()
-    pe32.dwSize = ctypes.sizeof(PROCESSENTRY32)
-    if ctypes.windll.kernel32.Process32First(hSnapshot, ctypes.byref(pe32)):
-        while True:
-            if pe32.szExeFile.decode("utf-8", errors="ignore").lower() == "spotify.exe":
-                pids.add(pe32.th32ProcessID)
-            if not ctypes.windll.kernel32.Process32Next(hSnapshot, ctypes.byref(pe32)):
-                break
-    ctypes.windll.kernel32.CloseHandle(hSnapshot)
-    return pids
+def is_pid_spotify(pid):
+    hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not hProcess:
+        return False
+    buf = ctypes.create_unicode_buffer(512)
+    size = ctypes.wintypes.DWORD(512)
+    success = QueryFullProcessImageNameW(hProcess, 0, buf, ctypes.byref(size))
+    CloseHandle(hProcess)
+    if success:
+        return buf.value.lower().endswith("\\spotify.exe")
+    return False
 
-def get_spotify_window_title(spotify_pids):
+def get_spotify_window_title():
     spotify_title = None
     def foreach_window(hwnd, lParam):
         nonlocal spotify_title
         if IsWindowVisible(hwnd):
-            pid = ctypes.wintypes.DWORD()
-            GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value in spotify_pids:
-                length = GetWindowTextLength(hwnd)
-                if length > 0:
+            length = GetWindowTextLength(hwnd)
+            if length > 0:
+                pid = ctypes.wintypes.DWORD()
+                GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if is_pid_spotify(pid.value):
                     buff = ctypes.create_unicode_buffer(length + 1)
                     GetWindowText(hwnd, buff, length + 1)
                     spotify_title = buff.value
@@ -81,46 +69,46 @@ def set_spotify_mute(mute_state):
             muted_any = True
     return muted_any
 
-def write_log(message):
-    if LOGGING:
-        log_path = os.path.join(os.path.expanduser("~"), "Desktop", "spotify_muter_log.txt")
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(message + "\n")
+write_log("=== Muter started ===")
 
-# Wait up to 15 seconds for Spotify.exe to appear
-for _ in range(15):
-    if get_all_spotify_pids():
+# Wait up to 15 seconds for Spotify's window to appear
+spotify_found = False
+for _ in range(30):
+    if get_spotify_window_title() is not None:
+        spotify_found = True
+        write_log("Found Spotify window!")
         break
-    time.sleep(1)
+    time.sleep(0.5)
+
+if not spotify_found:
+    write_log("Timed out waiting for Spotify window. Exiting.")
+    sys.exit(0)
 
 last_title = ""
 current_mute_state = None
-spotify_pids = get_all_spotify_pids()
-last_process_check = time.time()
+missing_ticks = 0
 
 while True:
-    now = time.time()
-
-    # Refresh Spotify PIDs and check if Spotify closed every 1 second
-    if now - last_process_check >= 1.0:
-        spotify_pids = get_all_spotify_pids()
-        if not spotify_pids:
-            write_log("Spotify closed. Exiting muter.")
-            sys.exit(0)
-        last_process_check = now
-
     try:
-        title = get_spotify_window_title(spotify_pids)
-        if title:
+        title = get_spotify_window_title()
+        if title is None:
+            missing_ticks += 1
+            # Exit only if Spotify's window stays gone for 3 seconds (60 ticks at 50ms)
+            if missing_ticks >= 60:
+                write_log("Spotify window gone for 3s. Exiting muter.")
+                sys.exit(0)
+        else:
+            missing_ticks = 0
             if title != last_title:
-                write_log(f"Detected title: {title}")
+                write_log(f"Title changed to: '{title}'")
                 last_title = title
 
             should_mute = 1 if (title in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in title) else 0
 
-            # Only update state if an active Spotify audio session was actually found & muted
             if should_mute != current_mute_state:
-                if set_spotify_mute(should_mute):
+                success = set_spotify_mute(should_mute)
+                write_log(f"Attempted mute={should_mute} | Audio session found={success}")
+                if success:
                     current_mute_state = should_mute
 
     except Exception as e:
