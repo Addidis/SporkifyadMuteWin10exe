@@ -12,15 +12,15 @@ When paired with the included `.vbs` launcher, the muter starts invisibly alongs
 
 ## ✨ Features
 * **App-Specific Muting:** Uses Windows Core Audio (`pycaw`) to target strictly `Spotify.exe`, so other apps stay audible during ad breaks.
-* **Fast Detection:** Polls Spotify's window title every `1 second` to mute commercials almost immediately.
-* **Zero Background Bloat:** Automatically detects when `Spotify.exe` closes and terminates itself.
+* **Near-Instant Detection (`50ms`):** Polls Spotify's window title 20 times per second to catch and mute commercials before you hear them—optimized to keep CPU usage near zero.
+* **Zero Background Bloat:** Checks every 2 seconds if `Spotify.exe` is still active and automatically exits the moment Spotify closes.
 * **Completely Silent:** Compiles with `--noconsole` and launches via VBScript so no command prompt windows ever flash on screen.
 * **Cloud-Built:** Includes a GitHub Actions workflow to compile the `.exe` in the cloud without needing Python installed locally.
 
 ---
 
 ## 📦 What's in the Release `.zip`
-* `mute_spotify.exe` *(v4)* – The compiled background audio monitor.
+* `mute_spotify.exe` *(v5)* – The compiled background audio monitor.
 * `LaunchSpotify.vbs` – Silent launcher that starts both Spotify and `mute_spotify.exe` together.
 * `Spotify` *(Shortcut)* – Pre-configured shortcut pointing to `LaunchSpotify.vbs`.
 * `README.md` – Setup and usage guide.
@@ -53,12 +53,12 @@ You don't need Python installed on your PC to compile changes:
 3. Go to the **Actions** tab → select **Build Windows EXE** → click **Run workflow**.
 4. Once the build finishes (~1 minute), download the **`SpotifyMuter`** artifact from the bottom of the workflow summary page.
 
-### Enabling Diagnostic Logging
-Logging is disabled (`LOGGING = False`) by default to keep your Desktop clean. If Spotify ever changes how it formats ad window titles, open `mute_spotify.py` and set:
+### Configuration Options
+At the top of `mute_spotify.py`, you can customize two flags before building:
 ```python
-LOGGING = True
+LOGGING = False       # Set to True to save a diagnostic log on your Desktop
+POLL_INTERVAL = 0.05  # Check speed in seconds (0.05 = 50ms, 0.01 = 10ms)
 ```
-Rebuild the `.exe` and run it to generate a `spotify_muter_log.txt` file on your Desktop showing detected window titles.
 
 ---
 
