@@ -10,6 +10,9 @@ from pycaw.pycaw import AudioUtilities
 # Set to True to create a diagnostic log on your Desktop, False to keep it clean
 LOGGING = False
 
+# How often to check Spotify's title in seconds (0.05 = 50ms, 0.01 = 10ms)
+POLL_INTERVAL = 0.05
+
 comtypes.CoInitialize()
 
 EnumWindows = ctypes.windll.user32.EnumWindows
@@ -20,19 +23,20 @@ IsWindowVisible = ctypes.windll.user32.IsWindowVisible
 GetWindowThreadProcessId = ctypes.windll.user32.GetWindowThreadProcessId
 
 def is_spotify_running():
-    # Checks Windows processes silently without flashing a black command box
     output = subprocess.check_output(
         'tasklist /FI "IMAGENAME eq Spotify.exe"',
         creationflags=0x08000000
     )
     return b"spotify.exe" in output.lower()
 
-def get_spotify_window_title():
-    spotify_pids = set()
+def get_spotify_pids():
+    pids = set()
     for session in AudioUtilities.GetAllSessions():
         if session.Process and session.Process.name().lower() == "spotify.exe":
-            spotify_pids.add(session.Process.pid)
+            pids.add(session.Process.pid)
+    return pids
 
+def get_spotify_window_title(spotify_pids):
     spotify_title = None
     def foreach_window(hwnd, lParam):
         nonlocal spotify_title
@@ -69,25 +73,36 @@ for _ in range(15):
     time.sleep(1)
 
 last_title = ""
+current_mute_state = None
+spotify_pids = get_spotify_pids()
+last_process_check = time.time()
 
 while True:
-    # Automatically close this muter program as soon as Spotify exits
-    if not is_spotify_running():
-        write_log("Spotify closed. Exiting muter.")
-        sys.exit(0)
+    now = time.time()
+
+    # Only run the heavy process/PID check once every 2 seconds
+    if now - last_process_check >= 2.0:
+        if not is_spotify_running():
+            write_log("Spotify closed. Exiting muter.")
+            sys.exit(0)
+        spotify_pids = get_spotify_pids()
+        last_process_check = now
 
     try:
-        title = get_spotify_window_title()
+        title = get_spotify_window_title(spotify_pids)
         if title:
             if title != last_title:
                 write_log(f"Detected title: {title}")
                 last_title = title
 
-            if title in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in title:
-                set_spotify_mute(1)
-            else:
-                set_spotify_mute(0)
+            should_mute = 1 if (title in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in title) else 0
+
+            # Only call Windows Audio API when the mute state actually changes
+            if should_mute != current_mute_state:
+                set_spotify_mute(should_mute)
+                current_mute_state = should_mute
+
     except Exception as e:
         write_log(f"Error: {e}")
 
-    time.sleep(1)
+    time.sleep(POLL_INTERVAL)
