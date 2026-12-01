@@ -3,14 +3,13 @@ import ctypes.wintypes
 import time
 import os
 import sys
-import subprocess
 import comtypes
 from pycaw.pycaw import AudioUtilities
 
 # Set to True to create a diagnostic log on your Desktop, False to keep it clean
 LOGGING = False
 
-# How often to check Spotify's title in seconds (0.05 = 50ms, 0.01 = 10ms)
+# How often to check Spotify's title in seconds (0.05 = 50ms)
 POLL_INTERVAL = 0.05
 
 comtypes.CoInitialize()
@@ -22,18 +21,37 @@ GetWindowTextLength = ctypes.windll.user32.GetWindowTextLengthW
 IsWindowVisible = ctypes.windll.user32.IsWindowVisible
 GetWindowThreadProcessId = ctypes.windll.user32.GetWindowThreadProcessId
 
-def is_spotify_running():
-    output = subprocess.check_output(
-        'tasklist /FI "IMAGENAME eq Spotify.exe"',
-        creationflags=0x08000000
-    )
-    return b"spotify.exe" in output.lower()
+# Fast, zero-overhead Windows API to list all running Spotify.exe PIDs
+TH32CS_SNAPPROCESS = 0x00000002
 
-def get_spotify_pids():
+class PROCESSENTRY32(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.wintypes.DWORD),
+        ("cntUsage", ctypes.wintypes.DWORD),
+        ("th32ProcessID", ctypes.wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", ctypes.wintypes.DWORD),
+        ("cntThreads", ctypes.wintypes.DWORD),
+        ("th32ParentProcessID", ctypes.wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", ctypes.wintypes.DWORD),
+        ("szExeFile", ctypes.c_char * 260),
+    ]
+
+def get_all_spotify_pids():
     pids = set()
-    for session in AudioUtilities.GetAllSessions():
-        if session.Process and session.Process.name().lower() == "spotify.exe":
-            pids.add(session.Process.pid)
+    hSnapshot = ctypes.windll.kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if hSnapshot == -1:
+        return pids
+    pe32 = PROCESSENTRY32()
+    pe32.dwSize = ctypes.sizeof(PROCESSENTRY32)
+    if ctypes.windll.kernel32.Process32First(hSnapshot, ctypes.byref(pe32)):
+        while True:
+            if pe32.szExeFile.decode("utf-8", errors="ignore").lower() == "spotify.exe":
+                pids.add(pe32.th32ProcessID)
+            if not ctypes.windll.kernel32.Process32Next(hSnapshot, ctypes.byref(pe32)):
+                break
+    ctypes.windll.kernel32.CloseHandle(hSnapshot)
     return pids
 
 def get_spotify_window_title(spotify_pids):
@@ -56,9 +74,12 @@ def get_spotify_window_title(spotify_pids):
     return spotify_title
 
 def set_spotify_mute(mute_state):
+    muted_any = False
     for session in AudioUtilities.GetAllSessions():
         if session.Process and session.Process.name().lower() == "spotify.exe":
             session.SimpleAudioVolume.SetMute(mute_state, None)
+            muted_any = True
+    return muted_any
 
 def write_log(message):
     if LOGGING:
@@ -66,26 +87,26 @@ def write_log(message):
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(message + "\n")
 
-# Wait up to 15 seconds for Spotify to finish launching
+# Wait up to 15 seconds for Spotify.exe to appear
 for _ in range(15):
-    if is_spotify_running():
+    if get_all_spotify_pids():
         break
     time.sleep(1)
 
 last_title = ""
 current_mute_state = None
-spotify_pids = get_spotify_pids()
+spotify_pids = get_all_spotify_pids()
 last_process_check = time.time()
 
 while True:
     now = time.time()
 
-    # Only run the heavy process/PID check once every 2 seconds
-    if now - last_process_check >= 2.0:
-        if not is_spotify_running():
+    # Refresh Spotify PIDs and check if Spotify closed every 1 second
+    if now - last_process_check >= 1.0:
+        spotify_pids = get_all_spotify_pids()
+        if not spotify_pids:
             write_log("Spotify closed. Exiting muter.")
             sys.exit(0)
-        spotify_pids = get_spotify_pids()
         last_process_check = now
 
     try:
@@ -97,10 +118,10 @@ while True:
 
             should_mute = 1 if (title in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in title) else 0
 
-            # Only call Windows Audio API when the mute state actually changes
+            # Only update state if an active Spotify audio session was actually found & muted
             if should_mute != current_mute_state:
-                set_spotify_mute(should_mute)
-                current_mute_state = should_mute
+                if set_spotify_mute(should_mute):
+                    current_mute_state = should_mute
 
     except Exception as e:
         write_log(f"Error: {e}")
