@@ -5,6 +5,9 @@ import os
 import comtypes
 from pycaw.pycaw import AudioUtilities
 
+# Set to True to create a diagnostic log on your Desktop, False to keep it clean
+LOGGING = False
+
 # Initialize Windows COM for background audio control
 comtypes.CoInitialize()
 
@@ -46,18 +49,21 @@ def set_spotify_mute(mute_state):
         if session.Process and session.Process.name().lower() == "spotify.exe":
             session.SimpleAudioVolume.SetMute(mute_state, None)
 
-# Creates a log file on your Desktop so we can verify what it sees
-log_path = os.path.join(os.path.expanduser("~"), "Desktop", "spotify_muter_log.txt")
+def write_log(message):
+    if LOGGING:
+        log_path = os.path.join(os.path.expanduser("~"), "Desktop", "spotify_muter_log.txt")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(message + "\n")
+
 last_title = ""
 
 while True:
     try:
         title = get_spotify_window_title()
         if title:
-            # Log whenever Spotify's title changes
+            # Log whenever Spotify's title changes (only if LOGGING is True)
             if title != last_title:
-                with open(log_path, "a", encoding="utf-8") as f:
-                    f.write(f"Detected title: {title}\n")
+                write_log(f"Detected title: {title}")
                 last_title = title
 
             # Normal songs always have " - " (Artist - Song). Ads usually don't!
@@ -66,7 +72,6 @@ while True:
             else:
                 set_spotify_mute(0)
     except Exception as e:
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(f"Error: {e}\n")
+        write_log(f"Error: {e}")
             
     time.sleep(1)
