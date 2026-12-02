@@ -43,19 +43,19 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
     "dependencies": ["pycaw", "comtypes", "pyinstaller"],
     "audio_control": "pycaw AudioUtilities.GetAllSessions() targeting only session.Process.name().lower() == 'spotify.exe'",
     "process_detection": "Windows API EnumWindows + QueryFullProcessImageNameW matching '\\\\spotify.exe' (avoids 64-bit ctypes struct alignment issues)",
-    "lifecycle": "Launched silently via LaunchSpotify.vbs alongside 'spotify:'. Waits up to 15s for Spotify window; auto-exits via sys.exit(0) if Spotify window is missing for 3s (60 ticks at 50ms).",
+    "lifecycle": "Launched silently via LaunchSpotify.vbs alongside 'spotify:'. Waits up to 15s for Spotify window; auto-exits via sys.exit(0) if no visible Spotify windows exist for 3s (60 ticks at 50ms).",
     "build_pipeline": "Compiled on Windows runner via GitHub Actions (.github/workflows/build.yml) using 'pyinstaller --onefile --noconsole mute_spotify.py' so end users do not need Python installed."
   },
   "detection_rule": {
     "poll_interval_seconds": 0.05,
-    "current_mute_condition": "title in ['Advertisement', 'Spotify', 'Spotify Free'] or ' - ' not in title",
+    "current_mute_condition": "Any visible Spotify window has an empty title '', is in ['Advertisement', 'Spotify', 'Spotify Free'], or does not contain ' - '",
     "known_failure_modes": [
       "Spotify introduces a new ad window title containing ' - ' (e.g., 'Brand - Promo'), bypassing the ' - ' not in title check.",
-      "Spotify opens a secondary visible popup window for video ads while the main window retains the previous 'Artist - Song' title (fix: enumerate all visible Spotify windows rather than returning False on the first match)."
+      "Spotify uses a sub-process with a different executable name for audio playback."
     ]
   },
   "ai_assistant_instructions": [
-    "1. Analyze the timestamped window title logs below to identify the exact title string or multi-window pattern that failed to trigger mute=1.",
+    "1. Analyze the timestamped window title logs below to identify the exact title list or pattern that failed to trigger mute=1.",
     "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, 50ms polling, Spotify-only pycaw muting, and 3s auto-exit logic.",
     "3. Remind the user to commit the updated mute_spotify.py to GitHub, run the 'Build Windows EXE' workflow under Actions, download the new artifact, right-click Properties -> Unblock the .exe, and replace their old mute_spotify.exe."
   ]
@@ -86,24 +86,25 @@ def is_pid_spotify(pid):
         return buf.value.lower().endswith("\\spotify.exe")
     return False
 
-def get_spotify_window_title():
-    spotify_title = None
+def get_all_spotify_window_titles():
+    titles = []
     def foreach_window(hwnd, lParam):
-        nonlocal spotify_title
         if IsWindowVisible(hwnd):
-            length = GetWindowTextLength(hwnd)
-            if length > 0:
-                pid = ctypes.wintypes.DWORD()
-                GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if is_pid_spotify(pid.value):
+            pid = ctypes.wintypes.DWORD()
+            GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if is_pid_spotify(pid.value):
+                length = GetWindowTextLength(hwnd)
+                if length > 0:
                     buff = ctypes.create_unicode_buffer(length + 1)
                     GetWindowText(hwnd, buff, length + 1)
-                    spotify_title = buff.value
-                    return False
+                    titles.append(buff.value)
+                else:
+                    # Capture blank titles too (Spotify uses blank titles during some playlist/video ads)
+                    titles.append("")
         return True
 
     EnumWindows(EnumWindowsProc(foreach_window), 0)
-    return spotify_title
+    return titles
 
 def set_spotify_mute(mute_state):
     muted_any = False
@@ -115,10 +116,10 @@ def set_spotify_mute(mute_state):
 
 write_log("=== Muter started ===")
 
-# Wait up to 15 seconds for Spotify's window to appear
+# Wait up to 15 seconds for any visible Spotify window to appear
 spotify_found = False
 for _ in range(30):
-    if get_spotify_window_title() is not None:
+    if get_all_spotify_window_titles():
         spotify_found = True
         write_log("Found Spotify window!")
         break
@@ -128,31 +129,35 @@ if not spotify_found:
     write_log("Timed out waiting for Spotify window. Exiting.")
     sys.exit(0)
 
-last_title = ""
+last_titles = None
 current_mute_state = None
 missing_ticks = 0
 
 while True:
     try:
-        title = get_spotify_window_title()
-        if title is None:
+        titles = get_all_spotify_window_titles()
+        if not titles:
             missing_ticks += 1
-            # Exit only if Spotify's window stays gone for 3 seconds (60 ticks at 50ms)
+            # Exit only if all Spotify windows stay gone for 3 seconds (60 ticks at 50ms)
             if missing_ticks >= 60:
                 write_log("Spotify window gone for 3s. Exiting muter.")
                 sys.exit(0)
         else:
             missing_ticks = 0
-            if title != last_title:
-                write_log(f"Title changed to: '{title}'")
-                last_title = title
+            if titles != last_titles:
+                write_log(f"Visible titles: {titles}")
+                last_titles = list(titles)
 
-            should_mute = 1 if (title in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in title) else 0
+            # Mute if ANY visible Spotify window is blank, an ad label, or missing " - "
+            should_mute = 0
+            for t in titles:
+                if t.strip() == "" or t in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in t:
+                    should_mute = 1
+                    break
 
             if should_mute != current_mute_state:
-                success = set_spotify_mute(should_mute)
-                write_log(f"Attempted mute={should_mute} | Audio session found={success}")
-                if success:
+                if set_spotify_mute(should_mute):
+                    write_log(f"Mute set to {should_mute} | Titles: {titles}")
                     current_mute_state = should_mute
 
     except Exception as e:
