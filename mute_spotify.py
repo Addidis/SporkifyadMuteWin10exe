@@ -10,6 +10,10 @@ from pycaw.pycaw import AudioUtilities
 LOGGING = True
 POLL_INTERVAL = 0.05
 
+# Seconds a real song title ("Artist - Song") must stay visible before unmuting.
+# Prevents split-second title flickers between back-to-back ads from leaking audio.
+UNMUTE_DELAY_SECONDS = 0.75
+
 comtypes.CoInitialize()
 
 EnumWindows = ctypes.windll.user32.EnumWindows
@@ -48,7 +52,8 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
   },
   "detection_rule": {
     "poll_interval_seconds": 0.05,
-    "current_mute_condition": "Any visible Spotify window has an empty title '', is in ['Advertisement', 'Spotify', 'Spotify Free'], or does not contain ' - '",
+    "unmute_debounce_seconds": 0.75,
+    "current_mute_condition": "Any visible Spotify window has an empty title '', is in ['Advertisement', 'Spotify', 'Spotify Free'], or does not contain ' - '. Mutes immediately (50ms), requires 0.75s of continuous song title before unmuting.",
     "known_failure_modes": [
       "Spotify introduces a new ad window title containing ' - ' (e.g., 'Brand - Promo'), bypassing the ' - ' not in title check.",
       "Spotify uses a sub-process with a different executable name for audio playback."
@@ -56,7 +61,7 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
   },
   "ai_assistant_instructions": [
     "1. Analyze the timestamped window title logs below to identify the exact title list or pattern that failed to trigger mute=1.",
-    "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, 50ms polling, Spotify-only pycaw muting, and 3s auto-exit logic.",
+    "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, 50ms polling, 0.75s unmute debounce, Spotify-only pycaw muting, and 3s auto-exit logic.",
     "3. Remind the user to commit the updated mute_spotify.py to GitHub, run the 'Build Windows EXE' workflow under Actions, download the new artifact, right-click Properties -> Unblock the .exe, and replace their old mute_spotify.exe."
   ]
 }
@@ -99,7 +104,6 @@ def get_all_spotify_window_titles():
                     GetWindowText(hwnd, buff, length + 1)
                     titles.append(buff.value)
                 else:
-                    # Capture blank titles too (Spotify uses blank titles during some playlist/video ads)
                     titles.append("")
         return True
 
@@ -132,13 +136,13 @@ if not spotify_found:
 last_titles = None
 current_mute_state = None
 missing_ticks = 0
+song_title_stable_since = None
 
 while True:
     try:
         titles = get_all_spotify_window_titles()
         if not titles:
             missing_ticks += 1
-            # Exit only if all Spotify windows stay gone for 3 seconds (60 ticks at 50ms)
             if missing_ticks >= 60:
                 write_log("Spotify window gone for 3s. Exiting muter.")
                 sys.exit(0)
@@ -148,17 +152,29 @@ while True:
                 write_log(f"Visible titles: {titles}")
                 last_titles = list(titles)
 
-            # Mute if ANY visible Spotify window is blank, an ad label, or missing " - "
-            should_mute = 0
+            # Check if ANY visible Spotify window indicates an ad
+            ad_detected = False
             for t in titles:
                 if t.strip() == "" or t in ["Advertisement", "Spotify", "Spotify Free"] or " - " not in t:
-                    should_mute = 1
+                    ad_detected = True
                     break
 
-            if should_mute != current_mute_state:
-                if set_spotify_mute(should_mute):
-                    write_log(f"Mute set to {should_mute} | Titles: {titles}")
-                    current_mute_state = should_mute
+            if ad_detected:
+                song_title_stable_since = None
+                if current_mute_state != 1:
+                    if set_spotify_mute(1):
+                        write_log(f"Mute set to 1 | Titles: {titles}")
+                        current_mute_state = 1
+            else:
+                # Track how long a valid song title has been continuously visible
+                if song_title_stable_since is None:
+                    song_title_stable_since = time.time()
+
+                # Unmute immediately on first startup, or after 0.75s of stable song title
+                if current_mute_state is None or (current_mute_state == 1 and (time.time() - song_title_stable_since) >= UNMUTE_DELAY_SECONDS):
+                    if set_spotify_mute(0):
+                        write_log(f"Mute set to 0 | Titles: {titles}")
+                        current_mute_state = 0
 
     except Exception as e:
         write_log(f"Error: {e}")
