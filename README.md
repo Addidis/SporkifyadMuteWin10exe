@@ -11,8 +11,8 @@ When paired with the included `.vbs` launcher, the muter starts invisibly alongs
 ---
 
 ## ✨ Features
-* **App-Specific Muting:** Uses Windows Core Audio (`pycaw`) to target strictly `Spotify.exe`, so other apps stay audible during ad breaks.
-* **Near-Instant Detection (`50ms`):** Polls Spotify's window title 20 times per second to catch and mute commercials before you hear them—optimized using native Windows APIs (`QueryFullProcessImageNameW`) to keep CPU usage near zero.
+* **Continuous App-Specific Muting:** Uses Windows Core Audio (`pycaw`) to continuously enforce muting across **all** `Spotify.exe` child processes and audio sessions during ad breaks—catching newly spawned commercial audio streams mid-break while leaving your browser and games untouched.
+* **Near-Instant Detection (`50ms`) + Anti-Flicker Buffer (`0.75s`):** Polls all visible Spotify windows 20 times per second to cut off commercials immediately, while requiring a real song title (`Artist - Song`) to remain stable for `0.75s` before unmuting so back-to-back ads never leak audio.
 * **Smart Auto-Exit:** Waits up to 15 seconds for Spotify to launch, and automatically terminates itself 3 seconds after Spotify's window closes so it never wastes background resources.
 * **Completely Silent:** Compiles with `--noconsole` and launches via VBScript so no command prompt windows ever flash on screen.
 * **AI-Ready Diagnostic Log:** Generates a self-documenting log file on your Desktop that can be uploaded directly to Gemini to get an instant code fix if Spotify ever changes its ad behavior.
@@ -20,7 +20,7 @@ When paired with the included `.vbs` launcher, the muter starts invisibly alongs
 ---
 
 ## 📦 What's in the Release `.zip`
-* `mute_spotify.exe` *(v6)* – The compiled background audio monitor.
+* `mute_spotify.exe` – The compiled background audio monitor.
 * `LaunchSpotify.vbs` – Silent launcher that starts both Spotify and `mute_spotify.exe` together.
 * `README.md` – Setup, logging, and troubleshooting guide.
 
@@ -67,13 +67,22 @@ If Spotify updates its app and a new type of ad slips through unmuted:
 You don't need Python installed on your PC to compile changes:
 
 1. Fork or clone this repository.
-2. Edit `mute_spotify.py` if desired (for example, changing `LOGGING = False` or adjusting `POLL_INTERVAL = 0.05`).
+2. Edit `mute_spotify.py` if desired.
 3. Go to the **Actions** tab → select **Build Windows EXE** → click **Run workflow**.
 4. Once the build finishes (~1 minute), download the **`SpotifyMuter`** artifact from the bottom of the workflow summary page.
+
+### Configuration Options
+At the top of `mute_spotify.py`, you can customize three flags before building:
+```python
+LOGGING = True               # Set to False to disable the Desktop diagnostic log
+POLL_INTERVAL = 0.05         # Check speed in seconds (0.05 = 50ms)
+UNMUTE_DELAY_SECONDS = 0.75  # Seconds a song title must stay visible before unmuting
+```
 
 ---
 
 ## 🔍 Troubleshooting
 
+* **Detection Logic:** During normal playback, Spotify formats its window title as `Artist - Song Title`. Whenever any visible Spotify window shows a blank title `""`, `Advertisement`, `Spotify`, `Spotify Free`, or drops the ` - ` separator, `mute_spotify.exe` continuously enforces `mute=1` across all active `Spotify.exe` audio sessions until a real song title remains visible for `0.75s`.
 * **Verify It's Running:** Press `Ctrl + Shift + Esc` to open **Task Manager**, click the **Details** tab, and look for `mute_spotify.exe`.
 * **Minimizing vs. Closing:** If Spotify is configured to minimize to the system tray when clicking `X`, `Spotify.exe` remains active in the background—so `mute_spotify.exe` will stay running until you fully exit Spotify (right-click the Spotify tray icon → **Exit**).
