@@ -14,7 +14,7 @@ jobs:
       - name: Install dependencies and build with Nuitka
         run: |
           pip install pycaw comtypes nuitka ordered-set zstandard
-          python -m nuitka --onefile --windows-console-mode=disable --output-filename=mute_spotify.exe mute_spotify.py
+          python -m nuitka --onefile --mingw64 --assume-yes-for-downloads --windows-console-mode=disable --output-filename=mute_spotify.exe mute_spotify.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
