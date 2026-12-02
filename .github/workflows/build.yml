@@ -11,12 +11,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install dependencies and build
+      - name: Install dependencies and build with Nuitka
         run: |
-          pip install pycaw pyinstaller
-          pyinstaller --onefile --noconsole mute_spotify.py
+          pip install pycaw comtypes nuitka ordered-set zstandard
+          python -m nuitka --onefile --windows-console-mode=disable --output-filename=mute_spotify.exe mute_spotify.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
           name: SpotifyMuter
-          path: dist/mute_spotify.exe
+          path: mute_spotify.exe
