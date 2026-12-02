@@ -45,7 +45,7 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
   "architecture": {
     "language": "Python 3.11",
     "dependencies": ["pycaw", "comtypes", "pyinstaller"],
-    "audio_control": "pycaw AudioUtilities.GetAllSessions() targeting only session.Process.name().lower() == 'spotify.exe'",
+    "audio_control": "pycaw AudioUtilities.GetAllSessions() targeting all sessions where session.Process.name().lower() == 'spotify.exe'",
     "process_detection": "Windows API EnumWindows + QueryFullProcessImageNameW matching '\\\\spotify.exe' (avoids 64-bit ctypes struct alignment issues)",
     "lifecycle": "Launched silently via LaunchSpotify.vbs alongside 'spotify:'. Waits up to 15s for Spotify window; auto-exits via sys.exit(0) if no visible Spotify windows exist for 3s (60 ticks at 50ms).",
     "build_pipeline": "Compiled on Windows runner via GitHub Actions (.github/workflows/build.yml) using 'pyinstaller --onefile --noconsole mute_spotify.py' so end users do not need Python installed."
@@ -53,15 +53,15 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
   "detection_rule": {
     "poll_interval_seconds": 0.05,
     "unmute_debounce_seconds": 0.75,
-    "current_mute_condition": "Any visible Spotify window has an empty title '', is in ['Advertisement', 'Spotify', 'Spotify Free'], or does not contain ' - '. Mutes immediately (50ms), requires 0.75s of continuous song title before unmuting.",
+    "current_mute_condition": "Any visible Spotify window has an empty title '', is in ['Advertisement', 'Spotify', 'Spotify Free'], or does not contain ' - '. Continuously enforces mute=1 across all Spotify audio sessions throughout the entire ad break; requires 0.75s of continuous song title before unmuting.",
     "known_failure_modes": [
       "Spotify introduces a new ad window title containing ' - ' (e.g., 'Brand - Promo'), bypassing the ' - ' not in title check.",
-      "Spotify uses a sub-process with a different executable name for audio playback."
+      "Spotify plays ad audio through a helper process not named 'spotify.exe' (e.g., WebView2 or browser helper)."
     ]
   },
   "ai_assistant_instructions": [
     "1. Analyze the timestamped window title logs below to identify the exact title list or pattern that failed to trigger mute=1.",
-    "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, 50ms polling, 0.75s unmute debounce, Spotify-only pycaw muting, and 3s auto-exit logic.",
+    "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, continuous mute enforcement during ads, 0.75s unmute debounce, Spotify-only pycaw muting, and 3s auto-exit logic.",
     "3. Remind the user to commit the updated mute_spotify.py to GitHub, run the 'Build Windows EXE' workflow under Actions, download the new artifact, right-click Properties -> Unblock the .exe, and replace their old mute_spotify.exe."
   ]
 }
@@ -114,7 +114,9 @@ def set_spotify_mute(mute_state):
     muted_any = False
     for session in AudioUtilities.GetAllSessions():
         if session.Process and session.Process.name().lower() == "spotify.exe":
-            session.SimpleAudioVolume.SetMute(mute_state, None)
+            # Only send the COM mute command if this session isn't already in the desired state
+            if session.SimpleAudioVolume.GetMute() != mute_state:
+                session.SimpleAudioVolume.SetMute(mute_state, None)
             muted_any = True
     return muted_any
 
@@ -161,8 +163,9 @@ while True:
 
             if ad_detected:
                 song_title_stable_since = None
-                if current_mute_state != 1:
-                    if set_spotify_mute(1):
+                # Continuously enforce mute across ALL Spotify audio sessions while ad is active
+                if set_spotify_mute(1):
+                    if current_mute_state != 1:
                         write_log(f"Mute set to 1 | Titles: {titles}")
                         current_mute_state = 1
             else:
