@@ -36,7 +36,7 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
     "dependencies": ["pycaw", "comtypes", "pywin32", "psutil", "nuitka"],
     "audio_control": "pycaw AudioUtilities.GetAllSessions() targeting all sessions where session.Process.name().lower() == 'spotify.exe'",
     "process_detection": "win32gui.EnumWindows + psutil.Process(pid).name() matching 'spotify.exe'",
-    "lifecycle": "Launched silently via LaunchSpotify.vbs alongside 'spotify:'. Waits up to 15s for Spotify window; auto-exits via sys.exit(0) if no visible Spotify windows exist for 3s (60 ticks at 50ms).",
+    "lifecycle": "Launched silently via Spotify AD muter Launcher.VBS alongside 'spotify:'. Waits up to 15s for Spotify window; auto-exits via sys.exit(0) if no visible Spotify windows exist for 3s (60 ticks at 50ms).",
     "build_pipeline": "Compiled on Windows runner via GitHub Actions (.github/workflows/build.yml) using Nuitka --standalone."
   },
   "detection_rule": {
@@ -51,7 +51,7 @@ any time; it will automatically recreate itself unless LOGGING = False is set.
   "ai_assistant_instructions": [
     "1. Analyze the timestamped window title logs below to identify the exact title list or pattern that failed to trigger mute=1.",
     "2. Provide the user with updated mute_spotify.py code that handles the new pattern while preserving the LOGGING header, continuous mute enforcement during ads, 0.75s unmute debounce, Spotify-only pycaw muting, and 3s auto-exit logic.",
-    "3. Remind the user to commit the updated mute_spotify.py to GitHub, run the 'Build Windows EXE' workflow under Actions, download the new artifact, and replace their old mute_spotify.exe."
+    "3. Remind the user to commit the updated mute_spotify.py to GitHub, run the 'Build Windows EXE' workflow under Actions, download the new artifact, and replace their old bin folder."
   ]
 }
 --- END MACHINE-READABLE AI CONTEXT ---
