@@ -23,7 +23,7 @@ When paired with the included `.vbs` launcher, the muter starts invisibly alongs
 * `mute_spotify.exe` – The compiled background audio monitor.
 * `LaunchSpotify.vbs` – Silent launcher that starts both Spotify and `mute_spotify.exe` together.
 * `README.md` – Setup, logging, and troubleshooting guide.
-
+Spotify AD muter Launcher.VBS 
 ---
 
 ## 🚀 Quick Setup (Using the Release `.zip`)
