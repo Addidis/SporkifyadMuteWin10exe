@@ -1,22 +1,11 @@
-name: Build Windows EXE
-
-on:
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install dependencies and build with Nuitka
+      - name: Build with Nuitka (Standalone)
         run: |
-          pip install pycaw comtypes nuitka ordered-set zstandard
-          python -m nuitka --onefile --mingw64 --assume-yes-for-downloads --windows-console-mode=disable --output-filename=mute_spotify.exe mute_spotify.py
-      - name: Upload EXE
-        uses: actions/upload-artifact@v4
-        with:
-          name: SpotifyMuter
-          path: mute_spotify.exe
+          python -m nuitka --standalone --windows-console-mode=disable --assume-yes-for-downloads --include-package=comtypes --include-package=pycaw --windows-product-name="Spotify Ad Muter" --windows-file-description="Automatically mutes Spotify advertisements" --windows-file-version=1.0.0.0 --windows-product-version=1.0.0.0 mute_spotify.py
+
+      - name: Package Release Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_pkg/bin
+          Copy-Item -Recurse mute_spotify.dist/* release_pkg/bin/
+          Copy-Item "Spotify AD muter Launcher.VBS" release_pkg/
+          Compress-Archive -Path release_pkg/* -DestinationPath SpotifyAdMuter-v9.zip
